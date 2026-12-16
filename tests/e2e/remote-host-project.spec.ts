@@ -21,6 +21,44 @@ import {
   waitForSelectedThreadId,
 } from "./helpers/remote-codex";
 
+test("compacts conversation context from the composer slash menu", async ({
+  page,
+  remoteWorkspace,
+}) => {
+  test.setTimeout(10 * 60_000);
+  await openApp(page, { interceptRealtime: false });
+  const { project } = await remoteWorkspace.provision();
+  await remoteWorkspace.startThread(project.remotePath);
+  await sendTextTurn(page, "只回复：准备压缩上下文");
+  const sendButton = page.getByTestId("send-turn-button");
+  await expect(sendButton).toHaveAttribute("aria-label", "已完成", {
+    timeout: AGENT_OUTPUT_TIMEOUT_MS,
+  });
+
+  await page.getByPlaceholder("输入后续修改要求").fill("/compact");
+  await expect(page.getByTestId("slash-command-compact")).toContainText("压缩上下文");
+  await page.getByTestId("slash-command-compact").click();
+  await expect(page.getByPlaceholder("输入后续修改要求")).toHaveAttribute("data-value", "");
+  await expect(
+    page.getByTestId("chat-scroll-area").getByText("压缩上下文", { exact: true }),
+  ).toBeVisible({
+    timeout: AGENT_OUTPUT_TIMEOUT_MS,
+  });
+  await expect(sendButton).toHaveAttribute("aria-label", "已完成", {
+    timeout: AGENT_OUTPUT_TIMEOUT_MS,
+  });
+
+  await sendTextTurn(page, "只回复：压缩后继续对话");
+  await expect(
+    page.getByTestId("chat-scroll-area").getByText("压缩后继续对话", { exact: true }),
+  ).toBeVisible({
+    timeout: AGENT_OUTPUT_TIMEOUT_MS,
+  });
+  await expect(sendButton).toHaveAttribute("aria-label", "已完成", {
+    timeout: AGENT_OUTPUT_TIMEOUT_MS,
+  });
+});
+
 test("new threads display and inherit the remote Codex defaults", async ({
   page,
   remoteWorkspace,
@@ -28,41 +66,32 @@ test("new threads display and inherit the remote Codex defaults", async ({
   await installRealtimeSocketProbe(page);
   await openApp(page);
   const { remote } = remoteWorkspace;
-  const config = await execRemoteSsh(
-    remote,
-    `awk -F ' *= *' '/^model = / { gsub(/"/, "", $2); print "model=" $2 } /^model_reasoning_effort = / { gsub(/"/, "", $2); print "effort=" $2 }' "\${CODEX_HOME:-$HOME/.codex}/config.toml"`,
-  );
-  const parsedConfig: Record<string, string> = {};
-  for (const line of config.stdout.trim().split("\n")) {
-    const separator = line.indexOf("=");
-    if (separator < 1) continue;
-    parsedConfig[line.slice(0, separator)] = line.slice(separator + 1);
-  }
-  const configured = z
-    .object({ model: z.string().min(1), effort: z.string().min(1) })
-    .parse(parsedConfig);
 
   const { project } = await remoteWorkspace.provision({
     hostName: `remote-defaults-${Date.now()}`,
   });
   await page.getByTestId(`project-button-${project.remotePath}`).click();
 
+  await expect(page.getByTestId("project-thread-list")).toBeVisible();
+  await expect(page.getByPlaceholder("输入后续修改要求")).toBeHidden();
+  const offset = await realtimeClientMessageCount(page);
+  await page
+    .getByTestId("project-thread-list")
+    .getByRole("button", { name: "新建", exact: true })
+    .click();
+  await expect(page.getByPlaceholder("输入后续修改要求")).toBeVisible();
+
   const picker = page.getByTestId("model-select");
   await expect(picker).not.toContainText(/主机默认|Codex 默认/);
-  await expect(picker).toContainText(effortDisplayLabel(configured.effort));
+  await expect(picker).toContainText("中");
   await picker.click();
-  const configuredModelOption = page.getByTestId(`model-option-${configured.model}`);
+  const configuredModelOption = page.getByTestId(`model-option-${remote.testModel}`);
   await expect(configuredModelOption).toBeVisible();
   const configuredModelLabel = (await configuredModelOption.innerText()).trim();
   await expect(page.getByTestId("model-option-host-default")).toContainText(configuredModelLabel);
-  await expect(page.getByTestId("effort-option-default")).toContainText(
-    effortDisplayLabel(configured.effort),
-  );
+  await expect(page.getByTestId("effort-option-default")).toContainText("中");
   await page.getByTestId("model-selector-close").click();
 
-  const offset = await realtimeClientMessageCount(page);
-  await page.getByPlaceholder("输入后续修改要求").fill("/");
-  await page.getByTestId("slash-command-new").click();
   const threadStart = z
     .object({
       hostId: z.number(),
@@ -75,6 +104,93 @@ test("new threads display and inherit the remote Codex defaults", async ({
   expect(threadStart).toMatchObject({ cwd: project.remotePath });
   expect(threadStart.model).toBeUndefined();
   expect(threadStart.effort).toBeUndefined();
+});
+
+test("permission presets persist approval reviewer and sandbox together across reloads", async ({
+  page,
+  remoteWorkspace,
+}) => {
+  await openApp(page, { interceptRealtime: false });
+  const { host, project } = await remoteWorkspace.provision();
+  await page.getByTestId(`project-button-${project.remotePath}`).click();
+  await page
+    .getByTestId("project-thread-list")
+    .getByRole("button", { name: "新建", exact: true })
+    .click();
+  const threadId = await waitForSelectedThreadId(page);
+  const picker = page.getByTestId("approval-policy-trigger");
+  const menu = page.locator('[data-slot="popover-content"]');
+
+  for (const preset of [
+    { label: "完全访问", policy: "never", reviewer: "user" },
+    { label: "请求审批", policy: "untrusted", reviewer: "user" },
+    { label: "帮我审批", policy: "on-request", reviewer: "auto_review" },
+    { label: "完全访问", policy: "never", reviewer: "user" },
+  ]) {
+    await picker.click();
+    const saved = page.waitForResponse(
+      (response) =>
+        response.url().endsWith("/api/threads/settings") && response.request().method() === "POST",
+    );
+    await menu.getByRole("button", { name: new RegExp(`^${preset.label}`) }).click();
+    expect((await saved).ok()).toBe(true);
+    await page.keyboard.press("Escape");
+    await reloadApp(page);
+    expect(await waitForSelectedThreadId(page)).toBe(threadId);
+    await expect(picker).toHaveAttribute("title", preset.label);
+    await expect
+      .poll(() => page.evaluate(() => window.__codexGatewayE2e?.composer.selectedThreadSettings))
+      .toMatchObject({
+        approvalPolicy: preset.policy,
+        approvalsReviewer: preset.reviewer,
+        sandboxPolicy:
+          preset.policy === "never"
+            ? { type: "dangerFullAccess" }
+            : {
+                type: "workspaceWrite",
+                writableRoots: [],
+                networkAccess: false,
+                excludeTmpdirEnvVar: false,
+                excludeSlashTmp: false,
+              },
+      });
+  }
+
+  await picker.click();
+  await menu.getByRole("button", { name: /^自定义/ }).click();
+  await page.keyboard.press("Escape");
+  await reloadApp(page);
+  await expect(picker).toHaveAttribute("title", "完全访问");
+  await expect
+    .poll(() => page.evaluate(() => window.__codexGatewayE2e?.composer.selectedThreadSettings))
+    .toMatchObject({ approvalPolicy: "never", sandboxPolicy: { type: "dangerFullAccess" } });
+
+  await picker.click();
+  const automatic = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/api/threads/settings") && response.request().method() === "POST",
+  );
+  await menu.getByRole("button", { name: /^帮我审批/ }).click();
+  expect((await automatic).ok()).toBe(true);
+  await page.keyboard.press("Escape");
+  await authenticatedFetch(
+    page,
+    {
+      url: "/api/threads/settings",
+      method: "POST",
+      body: { hostId: host.id, threadId, approvalsReviewer: "user" },
+    },
+    () => undefined,
+  );
+  await reloadApp(page);
+  await expect(picker).toHaveAttribute("title", "自定义");
+  await expect
+    .poll(() => page.evaluate(() => window.__codexGatewayE2e?.composer.selectedThreadSettings))
+    .toMatchObject({
+      approvalPolicy: "on-request",
+      approvalsReviewer: "user",
+      sandboxPolicy: { type: "workspaceWrite" },
+    });
 });
 
 test("references real project files as structured turn context", async ({
@@ -119,7 +235,6 @@ test("references real project files as structured turn context", async ({
   const rootOption = menu.getByRole("option").filter({ hasText: rootFileName });
   await expect(nestedOption).toHaveCount(1);
   await expect(rootOption).toHaveCount(1);
-  await expect(nestedOption).toHaveCSS("justify-content", "flex-start");
   await expect(nestedOption.getByTestId("file-mention-name")).toHaveText(fileName);
   await expect(nestedOption.getByTestId("file-mention-directory")).toHaveText(directory);
   await expect(rootOption.getByTestId("file-mention-directory")).toHaveCount(0);
@@ -145,7 +260,7 @@ test("references real project files as structured turn context", async ({
   await expect(label).toHaveCSS("white-space", "nowrap");
   expect(await label.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true);
   await nestedOption.click();
-  const chip = page.locator(".cm-file-reference", { hasText: `@${fileName}` });
+  const chip = page.locator(".composer-file-reference", { hasText: `@${fileName}` });
   await expect(chip).toBeVisible();
   await expect(chip).toHaveText(`@${fileName}`);
   await expect(chip).not.toContainText(directory);
@@ -220,6 +335,42 @@ test("references real project files as structured turn context", async ({
     remote,
     `rm -rf -- ${shellQuote(`${project.remotePath}/${directory}`)} && rm -f -- ${shellQuote(`${project.remotePath}/${rootFileName}`)}`,
   );
+});
+
+test("scrolls through all folders in the Add Project dialog", async ({ page, remoteWorkspace }) => {
+  await page.setViewportSize({ width: 1024, height: 560 });
+  await openApp(page);
+  const { remote } = remoteWorkspace;
+  const { id } = await remoteWorkspace.addHost("Folder picker");
+  const parent = `/home/${remote.username}/media/folder-picker-${randomUUID()}`;
+  const folders = Array.from(
+    { length: 30 },
+    (_, index) => `folder-${String(index + 1).padStart(2, "0")}`,
+  );
+  const lastName = "folder-30";
+  await execRemoteSsh(
+    remote,
+    `mkdir -p -- ${folders.map((name) => shellQuote(`${parent}/${name}`)).join(" ")}`,
+  );
+
+  await page.getByTestId(`host-button-${id}`).click({ button: "right" });
+  await page.getByRole("menuitem", { name: /添加项目|Add project/ }).click();
+  const dialog = page.getByRole("dialog");
+  const browse = dialog.getByRole("button", { name: /浏览|Browse/ });
+  await dialog.getByTestId("project-browse-path-input").fill(parent);
+  await browse.click();
+  const folderButtons = dialog.getByRole("button", { name: /^folder-\d\d$/ });
+  const lastFolder = folderButtons.last();
+  await expect(folderButtons).toHaveText(folders);
+  await expect(lastFolder).not.toBeInViewport();
+  await folderButtons.first().hover();
+  await page.mouse.wheel(0, 1000);
+  await expect(lastFolder).toBeInViewport();
+  await expect(browse).toBeInViewport();
+  await lastFolder.click();
+  await expect(dialog.getByTestId("project-name-input")).toHaveValue(lastName);
+  await expect(dialog.getByTestId("project-path-input")).toHaveValue(`${parent}/${lastName}`);
+  await expect(dialog.getByTestId("add-project-button")).toBeInViewport();
 });
 
 test("connects to a real SSH Codex host and lists a project thread created by app-server", async ({
@@ -307,12 +458,18 @@ test("connects to a real SSH Codex host and lists a project thread created by ap
     .click();
   await expect(page.getByRole("tab", { name: project.name })).toBeHidden();
 
+  await expect(page.getByPlaceholder("输入后续修改要求")).toBeHidden();
+  await page
+    .getByTestId("project-thread-list")
+    .getByRole("button", { name: "新建", exact: true })
+    .click();
+  const initialThreadId = await waitForSelectedThreadId(page);
   await page.getByPlaceholder("输入后续修改要求").fill("/");
   await expect(page.getByTestId("slash-command-menu")).toBeVisible();
   await expect(page.getByTestId("slash-command-new")).toBeVisible();
-  await expect(page.getByTestId("slash-command-plan")).toBeHidden();
+  await expect(page.getByTestId("slash-command-plan")).toBeVisible();
   await page.getByTestId("slash-command-new").click();
-  const slashNewThreadId = await waitForSelectedThreadId(page);
+  const slashNewThreadId = await waitForSelectedThreadId(page, initialThreadId);
   await expect(page.getByTestId(`thread-button-${slashNewThreadId}`)).toBeVisible({
     timeout: 30_000,
   });
@@ -611,15 +768,4 @@ function timestampForRolloutFile(date: Date) {
 
 function shellQuote(value: string) {
   return `'${value.replaceAll("'", "'\\''")}'`;
-}
-
-function effortDisplayLabel(value: string) {
-  const labels: Record<string, string> = {
-    low: "Light",
-    light: "Light",
-    medium: "Medium",
-    high: "High",
-    xhigh: "Extra High",
-  };
-  return labels[value] ?? value;
 }

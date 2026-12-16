@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { FolderIcon, Loader2Icon, RefreshCwIcon } from "@lucide/vue";
+import { useDropZone } from "@vueuse/core";
+import { toast } from "@codex-gateway/ui/sonner";
 import { TreeRoot } from "reka-ui";
 import { computed, nextTick, ref, useTemplateRef } from "vue";
 import type { RemoteDirectoryEntry } from "~~/shared/types";
@@ -10,6 +12,9 @@ import RemoteFileDeleteDialog from "./RemoteFileDeleteDialog.vue";
 import RemoteFileTreeRow from "./RemoteFileTreeRow.vue";
 import { useRemoteFileTreeActions } from "./useRemoteFileTreeActions";
 import { useRemoteFileTreeReveal } from "./useRemoteFileTreeReveal";
+import { useWorkspaceFileUpload } from "./useWorkspaceFileUpload";
+import WorkspaceFileUpload from "./WorkspaceFileUpload.vue";
+import { isPathWithinRoot, parentPath } from "@/stores/file-workspace/paths";
 
 interface FileTreeNode {
   name: string;
@@ -34,11 +39,69 @@ const gitWorkspace = useFileGitWorkspace({
   hostId: () => props.hostId,
   rootPath: () => props.rootPath,
 });
+const selected = ref<FileTreeNode>();
 const fileActions = useRemoteFileTreeActions({
   hostId: () => props.hostId,
   threadId: () => props.threadId,
+  rootPath: () => props.rootPath,
+  onDeleted: ({ path, type }) => {
+    const current = selected.value?.path;
+    if (
+      current === path ||
+      (current !== undefined && type === "directory" && isPathWithinRoot(path, current))
+    ) {
+      selected.value = undefined;
+    }
+  },
 });
-const selected = ref<FileTreeNode>();
+const { t } = useI18n();
+const upload = useWorkspaceFileUpload({
+  hostId: () => props.hostId,
+  threadId: () => props.threadId,
+  rootPath: () => props.rootPath,
+});
+const { input: uploadInput, uploading, state: uploadState, progressOpen } = upload;
+const treeElement = useTemplateRef<HTMLElement>("treeElement");
+const dropPath = ref<string | null>(null);
+const uploadPath = computed(() =>
+  selected.value?.type === "directory"
+    ? selected.value.path
+    : selected.value
+      ? parentPath(selected.value.path)
+      : props.rootPath,
+);
+useDropZone(treeElement, {
+  checkValidity: (items) => Array.from(items).some((item) => item.kind === "file"),
+  onOver: (_files, event) => {
+    if (uploading.value) return;
+    const row =
+      event.target instanceof Element
+        ? event.target.closest<HTMLElement>("[data-file-path]")
+        : null;
+    const path = row?.dataset.filePath;
+    dropPath.value = path
+      ? row.dataset.fileType === "directory"
+        ? path
+        : parentPath(path)
+      : props.rootPath;
+  },
+  onLeave: () => {
+    dropPath.value = null;
+  },
+  onDrop: (files, event) => {
+    const path = dropPath.value ?? props.rootPath;
+    dropPath.value = null;
+    if (
+      Array.from(event.dataTransfer?.items ?? []).some(
+        (item) => item.webkitGetAsEntry?.()?.isDirectory,
+      )
+    ) {
+      toast.error(t("app.uploadFilesOnly"));
+      return;
+    }
+    void upload.upload(files ?? [], path);
+  },
+});
 const treeViewport = useTemplateRef<HTMLElement>("treeViewport");
 const scope = computed(() => fileWorkspace.scopeFor(props.hostId, props.threadId));
 const activePath = computed(() => scope.value?.activePath ?? null);
@@ -119,6 +182,7 @@ function fileTreeNode(value: unknown) {
 
 <template>
   <section
+    ref="treeElement"
     class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-canvas-soft/45"
     data-testid="remote-file-tree"
   >
@@ -127,6 +191,22 @@ function fileTreeNode(value: unknown) {
       <span class="min-w-0 flex-1 truncate text-sm font-semibold" :title="rootPath">
         {{ rootPath || $t("app.loadingFileTree") }}
       </span>
+      <input
+        v-if="visible"
+        ref="uploadInput"
+        class="hidden"
+        type="file"
+        multiple
+        :aria-label="$t('app.uploadFiles')"
+        @change="upload.picked"
+      />
+      <WorkspaceFileUpload
+        v-model:open="progressOpen"
+        :state="uploadState"
+        :uploading="uploading"
+        :path="uploadPath"
+        @select="upload.openPicker(uploadPath)"
+      />
       <Button
         variant="ghost"
         size="icon-sm"
@@ -138,6 +218,15 @@ function fileTreeNode(value: unknown) {
       </Button>
     </div>
 
+    <div
+      v-if="rootPath && dropPath"
+      class="shrink-0 truncate px-3 py-1 text-xs text-ink-muted"
+      :class="dropPath ? 'bg-primary/10 text-primary' : ''"
+      :title="dropPath ?? uploadPath"
+      role="status"
+    >
+      {{ $t(dropPath ? "app.dropFilesTo" : "app.uploadFilesTo", { path: dropPath ?? uploadPath }) }}
+    </div>
     <div
       v-if="rootDirectory?.error"
       class="m-3 rounded-lg bg-destructive/10 p-3 text-xs text-destructive"
@@ -175,7 +264,9 @@ function fileTreeNode(value: unknown) {
           v-for="item in flattenItems"
           :key="item._id"
           :node="fileTreeNode(item.value)"
+          :is-root="fileTreeNode(item.value).path === rootPath"
           :level="item.level"
+          :upload-target="dropPath === fileTreeNode(item.value).path"
           :git-status="gitWorkspace.changeForPath(fileTreeNode(item.value).path)?.status ?? null"
           :descendant-change-count="
             fileTreeNode(item.value).type === 'directory'
@@ -184,6 +275,7 @@ function fileTreeNode(value: unknown) {
           "
           @open="emit('open', $event)"
           @download="fileActions.downloadFile"
+          @download-folder="fileActions.downloadFolder"
           @copy-path="fileActions.copyAbsolutePath"
           @delete="fileActions.requestDelete"
         />
@@ -191,8 +283,7 @@ function fileTreeNode(value: unknown) {
     </div>
 
     <RemoteFileDeleteDialog
-      :open="Boolean(fileActions.pendingDeletePath.value)"
-      :path="fileActions.pendingDeletePath.value"
+      :target="fileActions.pendingDelete.value"
       :deleting="fileActions.deleting.value"
       @cancel="fileActions.cancelDelete"
       @confirm="fileActions.confirmDelete"

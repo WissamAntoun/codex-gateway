@@ -9,6 +9,7 @@ import { pendingServerRequests } from "./pending-server-requests";
 import { mcpEventSubscriptions } from "./mcp-event-subscriptions";
 import { stringFromUnknown, recordFromUnknown } from "~~/shared/utils/records";
 import type { AgentRpcClient, ProviderAdapter } from "../agent/provider-adapter";
+import { threadSectionEvents } from "./thread-section-events";
 
 export class HostRpcSession {
   readonly client: AgentRpcClient;
@@ -36,7 +37,9 @@ export class HostRpcSession {
     );
     this.client.on(
       "stderr",
-      bindGatewayUser((text: string) => this.routeStderr(text)),
+      bindGatewayUser((text: string, deliveryToken?: object) =>
+        this.routeStderr(text, deliveryToken),
+      ),
     );
     this.client.on(
       "close",
@@ -71,6 +74,19 @@ export class HostRpcSession {
   }
 
   private routeNotification(message: RpcEnvelope) {
+    if (message.method === "thread/section/changed") {
+      const params = recordFromUnknown(message.params);
+      const threadId = stringFromUnknown(params?.threadId);
+      if (
+        threadId !== null &&
+        (params?.sectionId === null || typeof params?.sectionId === "string")
+      ) {
+        // A reorder can retain the same sectionId. Always invalidate official ordering instead
+        // of attempting a local move from this notification's deliberately minimal payload.
+        threadSectionEvents.emit(this.host.id, threadId, params.sectionId);
+      }
+      return;
+    }
     activeMainThreadMonitor.handleNotification(
       {
         host: this.host,
@@ -128,6 +144,7 @@ export class HostRpcSession {
       threadId,
       {
         method: message.method ?? fallbackMethod,
+        deliveryToken: message,
         params: message.params,
         id: message.id ?? undefined,
         emittedAtMs: "emittedAtMs" in message ? message.emittedAtMs : undefined,
@@ -137,9 +154,9 @@ export class HostRpcSession {
     );
   }
 
-  private routeStderr(text: string) {
+  private routeStderr(text: string, deliveryToken?: object) {
     for (const controller of this.controllersForHost(this.host.id)) {
-      controller.handleStderr(text);
+      controller.handleStderr(text, deliveryToken);
     }
   }
 

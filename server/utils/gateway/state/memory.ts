@@ -1,6 +1,5 @@
 import type {
   GatewayConfig,
-  GatewayEvent,
   AppServerThreadStatus,
   PinnedThreadRecord,
   ProjectRecord,
@@ -8,14 +7,7 @@ import type {
 import { normalizeNotificationSettings } from "~~/shared/config";
 import { trimmedOrNull } from "~~/shared/utils/strings";
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { ThreadOpenSnapshot } from "../runtime/types";
 import type { StoredGatewayConfig, StoredHostRecord } from "../storage/config-types";
-
-// Gateway cursors are process-local but remain numerically monotonic across normal restarts. A
-// browser cursor from an older process is therefore either below every new event (and replays all
-// of them) or above an empty store (and triggers an explicit gap), never in the middle of a reused
-// 1..N range. Multiplying milliseconds leaves room for sustained event bursts within this process.
-const PROCESS_EVENT_ID_BASE = Date.now() * 1_000;
 
 export interface ThreadMetadataRecord {
   hostId: number;
@@ -32,13 +24,6 @@ export interface ThreadMetadataRecord {
   updatedAt: number;
 }
 
-export interface ThreadSnapshotRecord {
-  hostId: number;
-  threadId: string;
-  snapshot: ThreadOpenSnapshot;
-  updatedAt: string;
-}
-
 export interface SubAgentThreadRecord {
   hostId: number;
   threadId: string;
@@ -52,12 +37,7 @@ export interface GatewayMemoryState {
   pinnedThreads: PinnedThreadRecord[];
   notifications: GatewayConfig["notifications"];
   threadMetadata: ThreadMetadataRecord[];
-  threadSnapshots: ThreadSnapshotRecord[];
   subAgentThreads: SubAgentThreadRecord[];
-  events: GatewayEvent[];
-  eventPrunedThroughByThread: Record<string, number>;
-  eventEpochByHost: Record<string, string>;
-  nextEventId: number;
   publishedNotificationKeys: string[];
   deliveredNotificationKeys: string[];
   pendingNotificationKeys: string[];
@@ -71,12 +51,7 @@ function createGatewayMemoryState(): GatewayMemoryState {
     pinnedThreads: [],
     notifications: normalizeNotificationSettings(),
     threadMetadata: [],
-    threadSnapshots: [],
     subAgentThreads: [],
-    events: [],
-    eventPrunedThroughByThread: {},
-    eventEpochByHost: {},
-    nextEventId: PROCESS_EVENT_ID_BASE,
     publishedNotificationKeys: [],
     deliveredNotificationKeys: [],
     pendingNotificationKeys: [],

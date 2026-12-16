@@ -60,6 +60,13 @@ export interface ThreadPendingApproval extends Record<string, unknown> {
 }
 
 export interface ThreadHistoryItem extends Record<string, unknown> {
+  /** Official timeline/list entry position, preserved across disclosure/detail reads. */
+  timelinePosition?: number;
+  /** Official items/list marker: content is fetched via items/read on disclosure. */
+  outputDeferred?: boolean;
+  /** Official item lifecycle times, shared by live notifications and paginated history. */
+  startedAtMs?: number | null;
+  completedAtMs?: number | null;
   /** Client cache metadata only; never sent back as an App Server item. */
   outputTotalLength?: number;
   outputWindowEnd?: number;
@@ -101,6 +108,8 @@ export interface ThreadHistoryItem extends Record<string, unknown> {
   name?: string | null;
   contentItems?: unknown[];
   revisedPrompt?: string | null;
+  /** Backend image identifier supplied by Codex when available. */
+  generationId?: string | null;
   /** Image generation background mode from Codex 0.147. */
   transparentBackground?: boolean | null;
   savedPath?: string | null;
@@ -163,6 +172,8 @@ export interface ThreadResponseUsage {
 
 export interface ThreadHistoryTurn {
   id?: string | number | null;
+  /** Caller-supplied turn correlation ID added to the official Turn schema in Codex 0.177.0. */
+  clientTurnId?: string | null;
   /** Official origin of this turn's chain of work, supplied by Turn lifecycle payloads. */
   rootTurnId?: string | null;
   status?: ThreadHistoryStatus;
@@ -170,6 +181,8 @@ export interface ThreadHistoryTurn {
   itemsView?: "notLoaded" | "summary" | "full";
   /** Opaque App Server continuation for a partially loaded client disclosure. */
   olderItemsCursor?: string | null;
+  /** Last official item in the ascending disclosure prefix; invalidated with its cursor. */
+  itemsPageEndId?: string;
   error?: {
     message?: string | null;
     codexErrorInfo?: unknown;

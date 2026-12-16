@@ -13,7 +13,7 @@ export type HostMetricsEvent =
     }
   | { type: "status"; snapshot: HostMetricsSnapshot };
 
-type HostMetricsListener = (event: HostMetricsEvent) => void;
+export type HostMetricsListener = (event: HostMetricsEvent) => void;
 
 export class HostMetricsEventBus {
   private listeners = new Map<string, Set<HostMetricsListener>>();

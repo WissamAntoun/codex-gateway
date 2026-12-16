@@ -1,6 +1,5 @@
 import type { ThreadSettingsState } from "~~/shared/types";
 import { trimmedOrNull } from "~~/shared/utils/strings";
-import { approvalsReviewerSchema } from "~~/shared/approvals";
 
 export function normalizeThreadSettings(
   settings: ThreadSettingsState | null | undefined,
@@ -10,6 +9,15 @@ export function normalizeThreadSettings(
     ...(Object.hasOwn(settings, "model") ? { model: trimmedOrNull(settings.model) } : {}),
     ...(Object.hasOwn(settings, "effort") ? { effort: trimmedOrNull(settings.effort) } : {}),
     ...(Object.hasOwn(settings, "summary") ? { summary: settings.summary ?? null } : {}),
+    ...(Object.hasOwn(settings, "environments")
+      ? { environments: settings.environments ?? null }
+      : {}),
+    ...(Object.hasOwn(settings, "approvalsReviewer")
+      ? { approvalsReviewer: settings.approvalsReviewer ?? null }
+      : {}),
+    ...(Object.hasOwn(settings, "sandboxPolicy")
+      ? { sandboxPolicy: settings.sandboxPolicy ?? null }
+      : {}),
     ...(Object.hasOwn(settings, "approvalPolicy")
       ? {
           approvalPolicy:
@@ -23,12 +31,6 @@ export function normalizeThreadSettings(
     ...(Object.hasOwn(settings, "collaborationMode")
       ? { collaborationMode: normalizeCollaborationMode(settings.collaborationMode) }
       : {}),
-    ...(Object.hasOwn(settings, "approvalsReviewer")
-      ? {
-          approvalsReviewer:
-            approvalsReviewerSchema.safeParse(settings.approvalsReviewer).data ?? null,
-        }
-      : {}),
   };
 }
 
@@ -41,11 +43,13 @@ export function mergeThreadSettings(
     ...(Object.hasOwn(next, "model") ? { model: next.model ?? null } : {}),
     ...(Object.hasOwn(next, "effort") ? { effort: next.effort ?? null } : {}),
     ...(Object.hasOwn(next, "summary") ? { summary: next.summary ?? null } : {}),
-    ...(Object.hasOwn(next, "approvalPolicy")
-      ? { approvalPolicy: next.approvalPolicy ?? null }
-      : {}),
+    ...(Object.hasOwn(next, "environments") ? { environments: next.environments ?? null } : {}),
     ...(Object.hasOwn(next, "approvalsReviewer")
       ? { approvalsReviewer: next.approvalsReviewer ?? null }
+      : {}),
+    ...(Object.hasOwn(next, "sandboxPolicy") ? { sandboxPolicy: next.sandboxPolicy ?? null } : {}),
+    ...(Object.hasOwn(next, "approvalPolicy")
+      ? { approvalPolicy: next.approvalPolicy ?? null }
       : {}),
     ...(Object.hasOwn(next, "collaborationMode")
       ? { collaborationMode: next.collaborationMode ?? null }

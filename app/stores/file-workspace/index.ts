@@ -1,7 +1,9 @@
 import { defineStore, skipHydrate } from "pinia";
+import { useGatewayTranslator } from "@/composables/i18n/useGatewayTranslator";
 import { shallowRef } from "vue";
 import { useAccountLocalStorage } from "@/composables/storage/useAccountLocalStorage";
-import { deleteRemoteFile } from "@/utils/remote-file-transport";
+import { deleteRemoteDirectory, deleteRemoteFile } from "@/utils/remote-file-transport";
+import { captureSessionEpoch } from "@/utils/session-epoch";
 import {
   discardFileDocumentDraft,
   saveFileDocument,
@@ -14,11 +16,12 @@ import {
   absolutePath,
   directoryStateKey,
   directoryPathsToFile,
+  isPathWithinRoot,
   parentPath,
   parentPaths,
   withoutPathAndDescendants,
 } from "./paths";
-import type { RemoteDirectoryState } from "./types";
+import type { RemoteDeleteTarget, RemoteDirectoryState } from "./types";
 import type { FileWorkspaceScope } from "./types";
 import { useFileGitComparisonStore } from "./git";
 import { useFileGitWorkspaceStore } from "./git/workspace";
@@ -27,7 +30,7 @@ export { fileWorkspaceScopeKey } from "./paths";
 
 export const useGatewayFileWorkspaceStore = defineStore("gateway-file-workspace", () => {
   const directories = shallowRef<Record<string, RemoteDirectoryState>>({});
-  const directoryLoader = new RemoteDirectoryLoader();
+  const directoryLoader = new RemoteDirectoryLoader(useGatewayTranslator());
   const gitComparisons = useFileGitComparisonStore();
   const gitWorkspaces = useFileGitWorkspaceStore();
   const scopes = useAccountLocalStorage<Record<string, FileWorkspaceScope>>(
@@ -122,16 +125,53 @@ export const useGatewayFileWorkspaceStore = defineStore("gateway-file-workspace"
     );
   }
 
-  async function deleteFile(hostId: number, threadId: string, path: string) {
-    await deleteRemoteFile(hostId, path);
-    documentActions.closeFile(hostId, threadId, path);
+  async function deleteEntry(
+    hostId: number,
+    threadId: string,
+    rootPath: string,
+    target: RemoteDeleteTarget,
+  ) {
+    const { path, type } = target;
+    const scope = scopeFor(hostId, threadId);
+    const sessionIsCurrent = captureSessionEpoch();
+    const scopeIsCurrent = () =>
+      sessionIsCurrent() && scopeFor(hostId, threadId) === scope && scope?.rootPath === rootPath;
+    if (type === "directory") {
+      try {
+        await deleteRemoteDirectory(hostId, rootPath, path);
+      } catch (error) {
+        // A recursive delete can remove some entries before a permission or connection error.
+        if (scopeIsCurrent()) {
+          void refreshExpandedDirectories(hostId, threadId, true);
+          invalidateGitWorkspace(hostId, threadId);
+        }
+        throw error;
+      }
+    } else {
+      await deleteRemoteFile(hostId, path);
+    }
+    if (scope === null || !scopeIsCurrent()) return;
+    if (type === "directory") {
+      for (const openPath of scope.openPaths) {
+        if (isPathWithinRoot(path, openPath)) documentActions.closeFile(hostId, threadId, openPath);
+      }
+      scope.expandedPaths = withoutPathAndDescendants(scope.expandedPaths, path);
+      const key = directoryStateKey(hostId, threadId, path);
+      directories.value = Object.fromEntries(
+        Object.entries(directories.value).filter(
+          ([candidate]) => candidate !== key && !candidate.startsWith(`${key}/`),
+        ),
+      );
+    } else {
+      documentActions.closeFile(hostId, threadId, path);
+    }
     const directoryPath = parentPath(path);
     const directory = directoryFor(hostId, threadId, directoryPath);
     if (directory) {
       directory.stale = true;
       await loadDirectory(hostId, threadId, directoryPath, true);
     }
-    invalidateGitWorkspace(hostId, threadId);
+    if (scopeIsCurrent()) invalidateGitWorkspace(hostId, threadId);
   }
 
   async function saveDocument(document: Parameters<typeof saveFileDocument>[0], force = false) {
@@ -144,10 +184,10 @@ export const useGatewayFileWorkspaceStore = defineStore("gateway-file-workspace"
   }
 
   async function discardDocumentDraft(document: Parameters<typeof discardFileDocumentDraft>[0]) {
-    const result = await discardFileDocumentDraft(document);
+    discardFileDocumentDraft(document);
+    await documentActions.reloadDocument(document);
     void gitComparisons.load(document, true);
     invalidateGitWorkspace(document.hostId, document.threadId);
-    return result;
   }
 
   function markRemoteFilesChanged(hostId: number, threadId: string, paths: string[]) {
@@ -167,7 +207,7 @@ export const useGatewayFileWorkspaceStore = defineStore("gateway-file-workspace"
       const path = absolutePath(scope.rootPath, sourcePath);
       const document = documentActions.documentFor(hostId, threadId, path);
       if (document) {
-        document.stale = true;
+        documentActions.invalidateDocument(document);
         gitComparisons.invalidate(document);
       }
       for (const parent of parentPaths(path)) {
@@ -239,7 +279,7 @@ export const useGatewayFileWorkspaceStore = defineStore("gateway-file-workspace"
     setExpandedPaths,
     revealFileInTree,
     refreshExpandedDirectories,
-    deleteFile,
+    deleteEntry,
     markRemoteFilesChanged,
     updateDocumentDraft: updateFileDocumentDraft,
     saveDocument,

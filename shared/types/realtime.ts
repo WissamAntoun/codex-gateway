@@ -1,4 +1,5 @@
 import type { GatewayEvent } from "./records";
+import type { HostLifecycleMessage } from "../host-lifecycle-message";
 import type {
   ComposerTurnOptions,
   ThreadGoal,
@@ -30,6 +31,29 @@ import type { WebPushSubscription } from "../notifications/web-push";
 import type { HostUpgradeProgress } from "../host-upgrade";
 
 export type RealtimeClientMessage =
+  | {
+      type: "modelProvider.request";
+      requestId: string;
+      hostId: number;
+      operation: import("../model-providers/protocol").ModelProviderOperation;
+    }
+  | {
+      type: "thread.fork";
+      requestId: string;
+      hostId: number;
+      threadId: string;
+      boundary: "before" | "after";
+      turnId: string;
+    }
+  | {
+      type: "thread.items.list";
+      requestId: string;
+      hostId: number;
+      threadId: string;
+      turnId: string;
+      cursor?: string | null;
+      limit?: number;
+    }
   | { type: "notification.webPush.configure"; requestId: string }
   | { type: "notification.webPush.subscribe"; requestId: string; subscription: WebPushSubscription }
   | { type: "notification.webPush.unsubscribe"; requestId: string; endpoint: string }
@@ -85,6 +109,7 @@ export type RealtimeClientMessage =
       hostId: number;
       threadId: string;
       limit?: number;
+      retryWriter?: boolean;
     }
   | {
       type: "thread.subscribe";
@@ -157,6 +182,7 @@ export type RealtimeClientMessage =
       summary?: ReasoningSummary | null;
       approvalPolicy?: ApprovalPolicy | null;
       approvalsReviewer?: ComposerTurnOptions["approvalsReviewer"];
+      sandbox?: import("../permissions").SandboxMode;
     }
   | {
       type: "turn.start";
@@ -189,6 +215,12 @@ export type RealtimeClientMessage =
       references?: ComposerTurnOptions["references"];
     }
   | {
+      type: "thread.compact.start";
+      requestId: string;
+      hostId: number;
+      threadId: string;
+    }
+  | {
       type: "turn.interrupt";
       requestId: string;
       hostId: number;
@@ -204,6 +236,7 @@ export type RealtimeClientMessage =
       model?: string | null;
       effort?: ReasoningEffort | null;
       summary?: ReasoningSummary | null;
+      environments?: import("../environments").TurnEnvironmentParams[] | null;
     }
   | {
       type: "mcp.status.list";
@@ -351,6 +384,28 @@ export type RealtimeClientMessage =
     };
 
 export type RealtimeServerMessage =
+  | { type: "thread.section.changed"; hostId: number; threadId: string; sectionId: string | null }
+  | {
+      type: "modelProvider.result";
+      requestId: string;
+      hostId: number;
+      result: import("../model-providers/protocol").ModelProviderResult;
+    }
+  | {
+      type: "thread.forked";
+      requestId: string;
+      hostId: number;
+      thread: import("../runtime/app-server").AppServerThread;
+    }
+  | {
+      type: "thread.items.page";
+      requestId: string;
+      hostId: number;
+      threadId: string;
+      data: import("../runtime/app-server").AppServerItemsReadResponse["data"];
+      nextCursor: string | null;
+      backwardsCursor: string | null;
+    }
   | { type: "notification.webPush.configured"; requestId: string; publicKey: string }
   | { type: "notification.webPush.subscribed"; requestId: string }
   | { type: "notification.webPush.unsubscribed"; requestId: string }
@@ -391,6 +446,7 @@ export type RealtimeServerMessage =
           | "failed"
           | "mfaRequired";
         message: string;
+        messageTranslation?: HostLifecycleMessage;
         createdAt?: string;
         upgradeProgress?: HostUpgradeProgress | null;
       };
@@ -517,6 +573,12 @@ export type RealtimeServerMessage =
       hostId: number;
       threadId: string;
       turnId?: string;
+    }
+  | {
+      type: "thread.compact.accepted";
+      requestId: string;
+      hostId: number;
+      threadId: string;
     }
   | {
       type: "turn.interrupt.accepted";

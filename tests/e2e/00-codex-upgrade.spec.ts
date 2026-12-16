@@ -3,7 +3,6 @@ import type { Page } from "@playwright/test";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { z } from "zod";
-import { parseCodexVersion } from "../../server/utils/gateway/infra/codex/codex-version";
 import { authenticatedFetch, E2E_PASSWORD, openApp, reloadApp } from "./helpers/app";
 import { hostRecordSchema } from "./helpers/http-schemas";
 import {
@@ -21,19 +20,48 @@ import {
   stopRemoteFixture,
 } from "./helpers/remote-codex";
 
-test("parses current Codex CLI and app-server user-agent versions", () => {
-  expect(parseCodexVersion("codex-cli 0.142.2")?.version).toBe("0.142.2");
-  expect(
-    parseCodexVersion("Codex Desktop/0.142.0 (Debian 13.0.0; x86_64) unknown (codex-tui; 0.143.0)")
-      ?.version,
-  ).toBe("0.142.0");
-  expect(
-    parseCodexVersion("codex-tui/0.142.4 (Ubuntu 24.4.0; x86_64) unknown (codex-tui; 0.143.0)")
-      ?.version,
-  ).toBe("0.142.4");
-  expect(parseCodexVersion("codex_cli_rs/9.8.7-test (Test OS; x86_64) rust")?.version).toBe(
-    "9.8.7-test",
+test("keeps a supported Codex on an externally managed SSH host", async ({ page }) => {
+  const environments = await readUpgradeRemoteEnvs();
+  const fixture = environments.find(({ runtimeFixture }) => runtimeFixture === "empty-runtime")!;
+  const remote = { ...fixture, host: "ssh-target-external-codex" };
+  await openApp(page, { interceptRealtime: false });
+  const install = await execRemoteSsh(
+    remote,
+    `set -eu
+test ! -e "$HOME/.local/bin/codex"
+mkdir -p "$HOME/.cache/e2e-external-codex" "$HOME/.local/bin"
+tar -xzf /opt/codex-upgrade-package.tar.gz -C "$HOME/.cache/e2e-external-codex"
+ln -s "$HOME/.cache/e2e-external-codex/bin/codex" "$HOME/.local/bin/codex"
+`,
   );
+  expect(install.code).toBe(0);
+  let host: UiHost | undefined;
+  try {
+    host = await addRemoteHost(page, remote, "Externally managed Codex");
+    const check = await execRemoteSsh(
+      remote,
+      `set -eu
+test "$(readlink "$HOME/.local/bin/codex")" = "$HOME/.cache/e2e-external-codex/bin/codex"
+test ! -e "$HOME/.codex/packages/standalone"
+"$HOME/.local/bin/codex" --version
+`,
+    );
+    expect(check.code).toBe(0);
+    expect(check.stdout).toContain(`codex-cli ${remote.supportedCodexVersion}`);
+  } finally {
+    if (host) {
+      await authenticatedFetch(
+        page,
+        { url: `/api/hosts/${host.id}`, method: "DELETE" },
+        () => undefined,
+      );
+    }
+    await resetRemoteAppServer(remote);
+    await execRemoteSsh(
+      remote,
+      'rm -f "$HOME/.local/bin/codex"; rm -rf "$HOME/.cache/e2e-external-codex"',
+    );
+  }
 });
 
 test("upgrades SSH runtimes and shows shared-target progress across browser pages", async ({
@@ -186,7 +214,7 @@ printf 'interrupted upload resumed and verified\\n'
   // Refresh before starting the product flow with the surviving host.
   await reloadApp(page);
   const project = await addRemoteProject(page, remote, host.id, `upgrade-project-${Date.now()}`);
-  const threadId = await startRemoteThreadFromProjectMenu(page, remote, project.remotePath);
+  const threadId = await startRemoteThreadFromProjectMenu(page, project.remotePath);
   const marker = `E2E 升级后发送 ${Date.now()}`;
   await sendTextTurn(page, marker, { hostId: host.id, threadId, cwd: remote.projectPath });
   await expect(page.getByTestId("chat-scroll-area").getByText(marker)).toBeVisible({
@@ -281,7 +309,7 @@ printf 'official standalone layout and staging cleanup verified\\n'
     .toContain("official standalone layout and staging cleanup verified");
 }
 
-test("starts the official managed daemon for an existing socket app-server", async ({
+test("reuses a supported external socket app-server without taking it over", async ({
   page,
   remoteWorkspace,
 }) => {
@@ -293,8 +321,8 @@ test("starts the official managed daemon for an existing socket app-server", asy
     projectName: `managed-daemon-project-${Date.now()}`,
   });
 
-  // Establish a managed installation first. This test can run independently instead of relying
-  // on the upgrade matrix test to install Codex into the shared remote fixture.
+  // Provision a real externally launched server, as when another SSH client owns the socket.
+  // Keep this in the existing browser connection test rather than mocking lifecycle JSON.
   const codexBin = remoteCodexCommand(remote);
   await resetRemoteAppServer(remote);
   await execRemoteSsh(
@@ -308,29 +336,41 @@ rm -f "$daemon_dir"/daemon.pid "$daemon_dir"/daemon.pid.lock "$daemon_dir"/daemo
 rm -f "$daemon_dir"/daemon-updater.pid "$daemon_dir"/daemon-updater.pid.lock "$daemon_dir"/daemon-updater.stderr.log
 rm -f "$daemon_dir"/loaded-threads.json
 mkdir -p "$daemon_dir"
-# This is the same synchronous official daemon lifecycle command used by Gateway. The browser
-# still drives the scenario; the shell only provisions the real remote app-server process.
-${codexBin} app-server daemon start >"$daemon_dir/e2e-app-server.log" 2>&1
+nohup ${codexBin} app-server --listen unix:// >"$daemon_dir/e2e-app-server.log" 2>&1 </dev/null &
+external_pid=$!
+for i in $(seq 1 100); do
+  [ ! -S "$socket" ] || break
+  kill -0 "$external_pid"
+  sleep 0.1
+done
 if [ ! -S "$socket" ]; then
   echo "socket was not created: $socket"
   ps -eo pid=,args= | grep 'codex app-server' || true
   cat "$daemon_dir/e2e-app-server.log" || true
   exit 1
 fi
-rm -f "$daemon_dir"/app-server.pid "$daemon_dir"/app-server.pid.lock "$daemon_dir"/app-server.stderr.log "$daemon_dir"/loaded-threads.json
 `,
   );
 
-  const threadId = await remoteWorkspace.startThread(project.remotePath);
-  const marker = `E2E socket app-server 重启 ${Date.now()}`;
-  await sendTextTurn(page, marker, { hostId: host.id, threadId, cwd: remote.projectPath });
-  await expect(page.getByTestId("chat-scroll-area").getByText(marker)).toBeVisible({
-    timeout: 120_000,
-  });
-  // The response marker proves the browser reached the daemon-backed app-server. The composer
-  // is the user-facing completion state for the selected turn; the sidebar row can lag while
-  // its activity projection catches up and is not part of this daemon transport assertion.
-  await expect(page.getByTestId("send-turn-button")).toHaveAttribute("aria-label", "已完成", {
-    timeout: 120_000,
-  });
+  try {
+    const threadId = await remoteWorkspace.startThread(project.remotePath);
+    const marker = `E2E external socket app-server ${Date.now()}`;
+    await sendTextTurn(page, marker, { hostId: host.id, threadId, cwd: remote.projectPath });
+    await expect(page.getByTestId("chat-scroll-area").getByText(marker)).toBeVisible({
+      timeout: 180_000,
+    });
+    await expect(page.getByTestId("send-turn-button")).toHaveAttribute("aria-label", "已完成", {
+      timeout: 180_000,
+    });
+    const { stdout } = await execRemoteSsh(remote, `${codexBin} app-server daemon version`);
+    const runtime = z
+      .object({ status: z.literal("running"), backend: z.literal("pid").optional() })
+      .parse(JSON.parse(stdout));
+    expect(runtime.backend).toBeUndefined();
+  } finally {
+    // Later maintenance tests exercise a managed daemon. Restore that real fixture after this
+    // scenario, without teaching product code how to kill/take over an external process.
+    await resetRemoteAppServer(remote);
+    await execRemoteSsh(remote, `${codexBin} app-server daemon start`);
+  }
 });

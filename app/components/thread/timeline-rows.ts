@@ -1,4 +1,5 @@
 import type { ThreadResponseUsage, ThreadTimelineItem, ThreadTimelineTurn } from "~~/shared/types";
+import { itemId } from "~~/shared/thread-history/item-identity";
 import type { DisplayedTurnTiming } from "@/utils/turn-timing";
 import { itemKey, type ThreadTurnSections } from "./thread-turn-sections";
 
@@ -76,8 +77,10 @@ export function buildThreadTimelineRows(input: {
       agentActionsAvailable: input.agentActionsAvailable,
     });
     if (intermediateOpen && typeof turn.olderItemsCursor === "string") {
-      const header = rows.findIndex((row) => row.type === "intermediateHeader");
-      rows.splice(header + 1, 0, {
+      // items/list advances from the start of this Turn. Keep the continuation at the end of
+      // that loaded prefix, rather than suggesting that it prepends an earlier history page.
+      const boundary = itemsPageBoundary(rows, turn);
+      rows.splice(boundary + 1, 0, {
         key: `${input.threadId}:turn-${turn.id}:load-more`,
         type: "loadMore",
         turnId: turn.id,
@@ -101,6 +104,22 @@ export function buildThreadTimelineRows(input: {
     }
     return rows;
   });
+}
+
+function itemsPageBoundary(rows: ThreadTimelineRow[], turn: ThreadTimelineTurn) {
+  const pageEndId = turn.itemsPageEndId;
+  if (pageEndId === undefined) return -1;
+  const visibleEnd = rows.findIndex((row) => row.type === "item" && itemId(row.item) === pageEndId);
+  if (visibleEnd >= 0) return visibleEnd;
+
+  // The protocol page can end with a filtered diagnostic or empty message. Keep the continuation
+  // after the last visible item in that same prefix, without moving it past newer live items.
+  const end = turn.items.findIndex((item) => itemId(item) === pageEndId);
+  if (end < 0) return -1;
+  const prefix = new Set(turn.items.slice(0, end + 1));
+  return rows.findLastIndex(
+    (row) => row.type === "intermediateHeader" || (row.type === "item" && prefix.has(row.item)),
+  );
 }
 
 function appendTurnItemsInOrder(input: {

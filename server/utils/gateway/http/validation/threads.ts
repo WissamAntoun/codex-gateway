@@ -1,8 +1,13 @@
 import { z } from "zod";
-import { approvalsReviewerSchema } from "~~/shared/approvals";
+import { turnEnvironmentParamsSchema } from "~~/shared/environments";
 import { INITIAL_TIMELINE_PAGE_LIMIT } from "~~/shared/config";
 import { agentProviderIdSchema } from "~~/shared/agent/providers";
 import { reasoningSummarySchema } from "~~/shared/reasoning-summary";
+import {
+  approvalsReviewerSchema,
+  sandboxModeSchema,
+  sandboxPolicySchema,
+} from "~~/shared/permissions";
 import { uploadedFileSchema } from "~~/shared/runtime/uploaded-file";
 
 export const threadListSchema = z.object({
@@ -18,6 +23,7 @@ export const threadOpenSchema = z.object({
   hostId: z.coerce.number().int().positive(),
   threadId: z.string().trim().min(1),
   limit: z.coerce.number().int().min(1).max(100).default(INITIAL_TIMELINE_PAGE_LIMIT),
+  retryWriter: z.boolean().optional(),
 });
 
 export const threadMetadataListSchema = z.object({
@@ -39,7 +45,6 @@ export const threadSettingFields = {
   effort: z.string().trim().min(1).nullable().optional(),
   summary: reasoningSummarySchema.nullable().optional(),
   approvalPolicy: z.enum(["untrusted", "on-request", "never"]).nullable().optional(),
-  approvalsReviewer: approvalsReviewerSchema.nullable().optional(),
 };
 
 const collaborationModeSchema = z
@@ -77,13 +82,18 @@ export const threadStartSchema = z.object({
   cwd: z.string().trim().nullable().optional(),
   provider: agentProviderIdSchema.optional(),
   ...threadSettingFields,
+  approvalsReviewer: approvalsReviewerSchema.optional(),
+  sandbox: sandboxModeSchema.optional(),
 });
 
 export const threadSettingsUpdateSchema = z.object({
   hostId: z.coerce.number().int().positive(),
   threadId: z.string().trim().min(1),
   ...threadSettingFields,
+  approvalsReviewer: approvalsReviewerSchema.optional(),
+  sandboxPolicy: sandboxPolicySchema.nullable().optional(),
   collaborationMode: collaborationModeSchema,
+  environments: z.array(turnEnvironmentParamsSchema).nullable().optional(),
 });
 
 export const turnStartSchema = z.object({
@@ -93,6 +103,7 @@ export const turnStartSchema = z.object({
   clientUserMessageId: z.string().trim().nullable().optional(),
   cwd: z.string().trim().nullable().optional(),
   ...threadSettingFields,
+  approvalsReviewer: approvalsReviewerSchema.nullable().optional(),
   collaborationMode: collaborationModeSchema,
   images: z.array(imageInputSchema).default([]),
   files: z.array(uploadedFileSchema).default([]),

@@ -10,7 +10,6 @@ export type {
 } from "./types/records";
 export type {
   ApprovalPolicy,
-  ApprovalsReviewer,
   AppServerSessionSource,
   AppServerSubAgentSource,
   AppServerThread,
@@ -31,6 +30,7 @@ export type {
   ThreadRuntimeStatusUpdate,
   ThreadCollaborationMode,
   ThreadSettingsState,
+  ThreadSettingsUpdateInput,
   ThreadTokenUsageState,
   MisalignmentErrorDetails,
   TokenUsageBreakdown,
@@ -101,6 +101,7 @@ export type {
   RemoteDirectoryResult,
   UploadedFileRecord,
   UploadResult,
+  WorkspaceUploadResult,
 } from "./types/files";
 export type {
   ThreadHistoryItem,
@@ -117,3 +118,4 @@ export type {
   ThreadTimelineItemType,
   ThreadTimelineTurn,
 } from "./thread-history/types";
+export type { ApprovalsReviewer } from "./permissions";

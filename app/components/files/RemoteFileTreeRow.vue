@@ -17,6 +17,7 @@ import {
   ContextMenuTrigger,
 } from "@codex-gateway/ui/context-menu";
 import { useLongPressContextMenu } from "@/composables/interactions/useLongPressContextMenu";
+import type { RemoteDeleteTarget } from "@/stores/file-workspace/types";
 import { gitStatusTextClass } from "@/utils/git-status-presentation";
 import GitStatusBadge from "./git/GitStatusBadge.vue";
 
@@ -32,13 +33,16 @@ defineProps<{
   level: number;
   gitStatus: RemoteGitFileStatus | null;
   descendantChangeCount: number;
+  uploadTarget: boolean;
+  isRoot: boolean;
 }>();
 
 const emit = defineEmits<{
   open: [path: string];
   download: [path: string];
+  downloadFolder: [path: string];
   copyPath: [path: string];
-  delete: [path: string];
+  delete: [target: RemoteDeleteTarget];
 }>();
 
 const { longPressContextMenuHandlers } = useLongPressContextMenu({ menuWidthEstimate: 192 });
@@ -55,6 +59,9 @@ const { longPressContextMenuHandlers } = useLongPressContextMenu({ menuWidthEsti
         v-bind="node.type !== 'other' ? longPressContextMenuHandlers : {}"
         :value="node"
         :data-file-path="node.path"
+        :data-file-type="node.type"
+        :data-upload-target="uploadTarget"
+        :class="uploadTarget ? 'bg-primary/15 ring-2 ring-inset ring-primary/50' : ''"
         :level="level"
         @select="node.type === 'file' && emit('open', node.path)"
         class="flex h-8 w-max min-w-full cursor-default items-center gap-1.5 rounded-md pr-2 text-sm text-ink-muted outline-none hover:bg-canvas-soft hover:text-ink focus-visible:ring-2 focus-visible:ring-primary/35 data-selected:bg-primary/10 data-selected:text-ink"
@@ -97,17 +104,21 @@ const { longPressContextMenuHandlers } = useLongPressContextMenu({ menuWidthEsti
         <DownloadIcon class="size-4" />
         {{ $t("app.downloadFile") }}
       </ContextMenuItem>
+      <ContextMenuItem v-if="node.type === 'directory'" @select="emit('downloadFolder', node.path)">
+        <DownloadIcon class="size-4" />
+        {{ $t("app.downloadFolderZip") }}
+      </ContextMenuItem>
       <ContextMenuItem @select="emit('copyPath', node.path)">
         <CopyIcon class="size-4" />
         {{ $t("app.copyAbsolutePath") }}
       </ContextMenuItem>
       <ContextMenuItem
-        v-if="node.type === 'file'"
+        v-if="!isRoot && (node.type === 'file' || node.type === 'directory')"
         variant="destructive"
-        @select="emit('delete', node.path)"
+        @select="emit('delete', { path: node.path, type: node.type })"
       >
         <Trash2Icon class="size-4" />
-        {{ $t("app.deleteFile") }}
+        {{ $t(node.type === "directory" ? "app.deleteFolder" : "app.deleteFile") }}
       </ContextMenuItem>
     </ContextMenuContent>
   </ContextMenu>

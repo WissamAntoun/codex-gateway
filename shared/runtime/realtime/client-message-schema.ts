@@ -1,8 +1,10 @@
 import { z } from "zod";
-import { approvalsReviewerSchema } from "../../approvals";
+import { modelProviderOperationSchema } from "../../model-providers/protocol";
+import { turnEnvironmentParamsSchema } from "../../environments";
 import type { RealtimeClientMessage } from "../../types";
 import { agentProviderIdSchema } from "../../agent/providers";
 import { reasoningSummarySchema } from "../../reasoning-summary";
+import { approvalsReviewerSchema, sandboxModeSchema } from "../../permissions";
 import { uploadedFileSchema } from "../uploaded-file";
 import { webPushEndpointSchema, webPushSubscriptionSchema } from "../../notifications/web-push";
 import {
@@ -43,6 +45,33 @@ const collaborationMode = z
 export const realtimeClientMessageSchema: z.ZodType<RealtimeClientMessage> = z.discriminatedUnion(
   "type",
   [
+    z
+      .object({
+        type: z.literal("modelProvider.request"),
+        ...requestIdField,
+        hostId: positiveId,
+        operation: modelProviderOperationSchema,
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal("thread.fork"),
+        ...requestIdField,
+        ...threadScopeFields,
+        boundary: z.enum(["before", "after"]),
+        turnId: nonEmptyString,
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal("thread.items.list"),
+        ...requestIdField,
+        ...threadScopeFields,
+        turnId: nonEmptyString,
+        cursor: nullableString,
+        limit: z.number().int().min(1).max(100).optional(),
+      })
+      .strict(),
     z.object({ type: z.literal("notification.webPush.configure"), ...requestIdField }).strict(),
     z
       .object({
@@ -94,6 +123,7 @@ export const realtimeClientMessageSchema: z.ZodType<RealtimeClientMessage> = z.d
         ...requestIdField,
         ...threadScopeFields,
         limit: positiveId.optional(),
+        retryWriter: z.boolean().optional(),
       })
       .strict(),
     z
@@ -170,7 +200,8 @@ export const realtimeClientMessageSchema: z.ZodType<RealtimeClientMessage> = z.d
         effort: nullableString,
         summary: reasoningSummarySchema.nullable().optional(),
         approvalPolicy,
-        approvalsReviewer: approvalsReviewerSchema.nullable().optional(),
+        approvalsReviewer: approvalsReviewerSchema.optional(),
+        sandbox: sandboxModeSchema.optional(),
       })
       .strict(),
     z
@@ -229,6 +260,13 @@ export const realtimeClientMessageSchema: z.ZodType<RealtimeClientMessage> = z.d
       .strict(),
     z
       .object({
+        type: z.literal("thread.compact.start"),
+        ...requestIdField,
+        ...threadScopeFields,
+      })
+      .strict(),
+    z
+      .object({
         type: z.literal("turn.interrupt"),
         ...requestIdField,
         ...threadScopeFields,
@@ -244,6 +282,7 @@ export const realtimeClientMessageSchema: z.ZodType<RealtimeClientMessage> = z.d
         model: nullableString,
         effort: nullableString,
         summary: reasoningSummarySchema.nullable().optional(),
+        environments: z.array(turnEnvironmentParamsSchema).nullable().optional(),
       })
       .strict(),
     z

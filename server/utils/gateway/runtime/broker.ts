@@ -2,7 +2,7 @@ import type {
   AgentProviderId,
   HostRecord,
   ThreadGoalStatus,
-  ThreadSettingsState,
+  ThreadSettingsUpdateInput,
 } from "~~/shared/types";
 import { INITIAL_TIMELINE_PAGE_LIMIT } from "~~/shared/config";
 import type { ServerRequestResponseInput, TurnStartInput, TurnSteerInput } from "./types";
@@ -35,8 +35,9 @@ class ThreadBroker {
     threadId: string,
     limit = INITIAL_TIMELINE_PAGE_LIMIT,
     controller?: Awaited<ThreadSubscriptionLease["ready"]>,
+    retryWriter = false,
   ) {
-    return this.openService.openThread(host, threadId, limit, controller);
+    return this.openService.openThread(host, threadId, limit, controller, retryWriter);
   }
 
   async startThread(
@@ -68,6 +69,10 @@ class ThreadBroker {
     return this.turnCommands.steerTurn(host, threadId, input);
   }
 
+  async compactThread(host: HostRecord, threadId: string) {
+    return this.turnCommands.compactThread(host, threadId);
+  }
+
   async interruptTurn(host: HostRecord, threadId: string, turnId: string) {
     return this.turnCommands.interruptTurn(host, threadId, turnId);
   }
@@ -80,7 +85,7 @@ class ThreadBroker {
     return this.turnCommands.respondToServerRequest(host, threadId, input);
   }
 
-  async updateThreadSettings(host: HostRecord, threadId: string, input: ThreadSettingsState) {
+  async updateThreadSettings(host: HostRecord, threadId: string, input: ThreadSettingsUpdateInput) {
     return this.settings.updateThreadSettings(host, threadId, input);
   }
 
@@ -88,7 +93,7 @@ class ThreadBroker {
     host: HostRecord,
     threadId: string,
     turnId: string,
-    input: Pick<ThreadSettingsState, "model" | "effort" | "summary">,
+    input: import("~~/shared/types/thread").TurnSettingsUpdateInput,
   ) {
     return this.settings.updateTurnSettings(host, threadId, turnId, input);
   }

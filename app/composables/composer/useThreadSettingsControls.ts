@@ -1,5 +1,4 @@
 import { computed, ref, watch } from "vue";
-import { approvalModeFromSettings, approvalSettingsForMode } from "~~/shared/approvals";
 
 import { storeToRefs } from "pinia";
 import {
@@ -9,12 +8,14 @@ import {
   type ReasoningEffort,
 } from "~~/shared/types";
 import { firstNonEmptyString, trimmedOrFallback, trimmedOrNull } from "~~/shared/utils/strings";
+import { permissionPresetFromSettings, permissionPresetSettings } from "~~/shared/permissions";
 import { useGatewayCatalogStore } from "@/stores/gateway-catalog";
 import { useGatewayComposerStore } from "@/stores/gateway-composer";
 import { useGatewayNavigationStore } from "@/stores/gateway-navigation";
 import { useGatewayProjectDefaultsStore } from "@/stores/gateway-project-defaults";
 
 export function useThreadSettingsControls() {
+  const { t } = useI18n();
   const gateway = useGatewayCatalogStore();
   const composer = useGatewayComposerStore();
   const navigation = useGatewayNavigationStore();
@@ -88,13 +89,21 @@ export function useThreadSettingsControls() {
     get: () =>
       selectedThreadId.value === null
         ? newThreadApprovalMode.value
-        : approvalModeFromSettings(selectedThreadSettings.value),
+        : permissionPresetFromSettings(selectedThreadSettings.value),
     set: (approvalPolicy) => {
       if (selectedThreadId.value === null) {
         newThreadApprovalMode.value = approvalPolicy;
         return;
       }
-      void composer.saveSelectedThreadSettings(approvalSettingsForMode(approvalPolicy));
+      // Custom preserves the current thread policy; Codex has no reset-to-config operation.
+      // Explicit presets update approval and sandbox together, including when leaving full access.
+      if (approvalPolicy === "custom") return;
+      const { approvalsReviewer, sandboxPolicy } = permissionPresetSettings(approvalPolicy);
+      void composer.saveSelectedThreadSettings({
+        approvalPolicy,
+        approvalsReviewer,
+        sandboxPolicy,
+      });
     },
   });
 
@@ -153,9 +162,9 @@ export function useThreadSettingsControls() {
   );
   const hostDefaultEffortLabel = computed(() =>
     compactEffortLabel(
-      newThreadProjectDefaults.value?.effort ??
-        activeModelRecord.value?.defaultReasoningEffort ??
-        "",
+      // The "host default" option describes config/read even after a thread was created. The
+      // selected thread's effort is separate; model/list's recommendation is not the host config.
+      projectDefaults.value?.effort ?? activeModelRecord.value?.defaultReasoningEffort ?? "",
     ),
   );
   const activeEffortCompactLabel = computed(() => {
@@ -179,14 +188,17 @@ export function useThreadSettingsControls() {
 
   function compactEffortLabel(value: string) {
     if (value === "") return "";
-    const normalized = value.toLowerCase().replaceAll("_", "-");
+    const normalized = value.toLowerCase().replaceAll(/[_\s]+/g, "-");
     const knownLabels: Record<string, string> = {
-      low: "Light",
-      light: "Light",
-      medium: "Medium",
-      high: "High",
-      "extra-high": "Extra High",
-      xhigh: "Extra High",
+      default: t("app.effortHostDefault"),
+      none: t("app.effortNone"),
+      minimal: t("app.effortMinimal"),
+      low: t("app.effortLow"),
+      light: t("app.effortLow"),
+      medium: t("app.effortMedium"),
+      high: t("app.effortHigh"),
+      "extra-high": t("app.effortExtraHigh"),
+      xhigh: t("app.effortExtraHigh"),
     };
     const knownLabel = knownLabels[normalized];
     if (knownLabel !== undefined) return knownLabel;
@@ -228,6 +240,15 @@ export function useThreadSettingsControls() {
     selectedModel,
     selectedEffort,
     selectedApprovalMode,
+    // Existing threads persist permission changes through settings/update. Do not re-send
+    // hydrated approval-only values with every turn, especially `never` from another client.
+    newThreadPermissions: computed(() => {
+      if (selectedThreadId.value !== null || newThreadApprovalMode.value === "custom") return {};
+      const { approvalPolicy, approvalsReviewer, sandbox } = permissionPresetSettings(
+        newThreadApprovalMode.value,
+      );
+      return { approvalPolicy, approvalsReviewer, sandbox };
+    }),
     activeModel,
     collaborationModel,
     activeModelLabel,

@@ -4,6 +4,7 @@ import type { AgentProviderId } from "../agent/providers";
 import type { AppServerThread } from "../runtime/app-server";
 import type { ReasoningSummary } from "../reasoning-summary";
 import type { UploadedFileRecord } from "./files";
+import type { ApprovalsReviewer, SandboxMode, SandboxPolicy } from "../permissions";
 
 export type { ReasoningSummary } from "../reasoning-summary";
 
@@ -74,6 +75,8 @@ export interface ThreadOpenResult {
   /** Cursor for the oldest currently cached timeline page; null means no older page exists. */
   oldestTimelineCursor: string | null;
   recentEvents: GatewayEvent[];
+  /** The thread is owned by another app-server process and was opened without a writer lease. */
+  readOnly?: boolean;
 }
 
 /** Persisted by the official app-server thread attachment store. */
@@ -91,7 +94,6 @@ export interface ThreadAttachmentsPage {
 }
 
 export type ApprovalPolicy = "untrusted" | "on-request" | "never";
-export type ApprovalsReviewer = "user" | "auto_review" | "guardian_subagent";
 export type ReasoningEffort = string;
 
 export interface ThreadCollaborationMode {
@@ -109,8 +111,18 @@ export interface ThreadSettingsState {
   summary?: ReasoningSummary | null;
   approvalPolicy?: ApprovalPolicy | null;
   approvalsReviewer?: ApprovalsReviewer | null;
+  sandboxPolicy?: SandboxPolicy | null;
   collaborationMode?: ThreadCollaborationMode | null;
+  environments?: import("../environments").ThreadEnvironment[] | null;
 }
+
+export type TurnSettingsUpdateInput = Pick<ThreadSettingsState, "model" | "effort" | "summary"> & {
+  environments?: import("../environments").TurnEnvironmentParams[] | null;
+};
+
+/** Write parameters allow Codex to derive workspace roots; read DTOs always contain them. */
+export type ThreadSettingsUpdateInput = Omit<ThreadSettingsState, "environments"> &
+  Pick<TurnSettingsUpdateInput, "environments">;
 
 export interface TokenUsageBreakdown {
   totalTokens: number;
@@ -148,6 +160,7 @@ export interface ComposerTurnOptions {
   summary?: ReasoningSummary | null;
   approvalPolicy?: ApprovalPolicy | null;
   approvalsReviewer?: ApprovalsReviewer | null;
+  sandbox?: SandboxMode;
   collaborationMode?: ThreadCollaborationMode | null;
   images?: Array<{
     path?: string;
