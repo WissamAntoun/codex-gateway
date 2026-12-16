@@ -118,6 +118,7 @@ export function mapCodexNotification(notification: CodexNotification): MapperRes
           id: idParam(p.itemId),
           turnId: idParam(p.turnId),
           status: "waitingForApproval",
+          startedAtMs: numericParam(p.startedAtMs),
           command: stringFromUnknown(p.command),
           cwd: stringFromUnknown(p.cwd),
           pendingApproval: { requestId, method, params: p },
@@ -332,7 +333,10 @@ export function mapCodexNotification(notification: CodexNotification): MapperRes
 
   // ── Goals ─────────────────────────────────────────────────────
   if (method === "thread/goal/updated") {
-    return { event: { type: "thread.goal.updated", goal: p.goal }, emittedAt: emittedAtMs };
+    return {
+      event: { type: "thread.goal.updated", goal: p.goal, turnId: stringFromUnknown(p.turnId) },
+      emittedAt: emittedAtMs,
+    };
   }
 
   if (method === "thread/goal/cleared") {
@@ -520,8 +524,10 @@ function buildLifecycleItem(
     ...item,
     turnId: idParam(params.turnId),
     status: item.status ?? (phase === "started" ? "inProgress" : "completed"),
-    ...(phase === "started" ? { startedAt: lifecycleTimestamp } : {}),
-    ...(phase === "completed" ? { completedAt: lifecycleTimestamp } : {}),
+    // Keep the official item field names: paginated history now carries the same timestamps.
+    // Renaming only live events would make elapsed time disappear after reload or detail reads.
+    ...(phase === "started" ? { startedAtMs: lifecycleTimestamp } : {}),
+    ...(phase === "completed" ? { completedAtMs: lifecycleTimestamp } : {}),
   };
 }
 

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { reasoningSummarySchema } from "../reasoning-summary";
-import { approvalsReviewerSchema } from "../approvals";
+import { approvalsReviewerSchema, sandboxPolicySchema } from "../permissions";
+import { threadEnvironmentSchema } from "../environments";
 import type {
   ApprovalPolicy,
   ThreadCollaborationMode,
@@ -76,7 +77,9 @@ const appServerThreadSettingsSchema = z
     summary: reasoningSummarySchema.nullable(),
     approvalPolicy: z.unknown(),
     approvalsReviewer: approvalsReviewerSchema,
+    sandboxPolicy: sandboxPolicySchema,
     collaborationMode: appServerCollaborationModeSchema,
+    environments: z.array(threadEnvironmentSchema).nullable(),
   })
   .loose();
 
@@ -104,7 +107,9 @@ export function threadSettingsFromAppServer(value: unknown): ThreadSettingsState
     summary: parsed.data.summary,
     approvalPolicy: approvalPolicyFromAppServer(parsed.data.approvalPolicy),
     approvalsReviewer: parsed.data.approvalsReviewer,
+    sandboxPolicy: parsed.data.sandboxPolicy,
     collaborationMode: threadCollaborationModeFromAppServer(parsed.data.collaborationMode),
+    environments: parsed.data.environments,
   };
 }
 
@@ -116,6 +121,8 @@ const threadItemSchema = z
   .object({
     id: z.string().min(1),
     type: z.string().min(1),
+    startedAtMs: z.number().nullable().optional(),
+    completedAtMs: z.number().nullable().optional(),
   })
   .loose();
 
@@ -126,10 +133,17 @@ const codexErrorInfoSchema = z.union([
     "contextWindowExceeded",
     "sessionBudgetExceeded",
     "usageLimitExceeded",
+    "apiKeySpendLimitExceeded",
+    "projectSpendLimitExceeded",
+    "organizationSpendLimitExceeded",
     "rateLimitExceeded",
     "flexUnavailable",
     "serverOverloaded",
+    "modelNotFound",
+    "policyCapacityUnavailable",
+    "inferenceHookDenied",
     "cyberPolicy",
+    "bioPolicy",
     "misalignmentPolicyViolation",
     "tooManyDenials",
     "internalServerError",
@@ -159,6 +173,7 @@ const codexErrorInfoSchema = z.union([
 export const threadTurnSchema = z
   .object({
     id: z.string().min(1),
+    clientTurnId: z.string().nullable(),
     rootTurnId: z.string().nullable(),
     items: z.array(threadItemSchema),
     itemsView: z.enum(["notLoaded", "summary", "full"]),
@@ -250,6 +265,7 @@ export const threadItemsReadResponseSchema = z
           item: threadItemSchema,
           startedAtMs: z.number().nullable(),
           completedAtMs: z.number().nullable(),
+          outputDeferred: z.boolean().optional(),
         })
         .strict(),
     ),
@@ -257,6 +273,11 @@ export const threadItemsReadResponseSchema = z
   .strict();
 
 export type AppServerItemsReadResponse = z.infer<typeof threadItemsReadResponseSchema>;
+
+export const threadItemsListResponseSchema = threadItemsReadResponseSchema.extend({
+  nextCursor: z.string().nullable(),
+  backwardsCursor: z.string().nullable(),
+});
 
 export function parseThreadItemsReadResponse(value: unknown) {
   return threadItemsReadResponseSchema.parse(value);
@@ -284,20 +305,13 @@ export function appServerThreadStatusFromUnknown(value: unknown) {
 export const appServerThreadSchema = z
   .object({
     id: z.string().min(1),
-    environments: z
-      .array(
-        z
-          .object({
-            environmentId: z.string().min(1),
-            cwd: z.string().min(1),
-            runtimeWorkspaceRoots: z.array(z.string().min(1)),
-          })
-          .strict(),
-      )
-      .nullable(),
+    environments: z.array(threadEnvironmentSchema).nullable(),
     extra: z.object({}).strict().nullable(),
     sessionId: z.string().min(1),
     forkedFromId: z.string().nullable(),
+    // Attached forks remain distinct from subagents (parentThreadId). Do not classify them
+    // as subagents or silently strip this official field at the strict DTO boundary.
+    attachedToThreadId: z.string().nullable(),
     parentThreadId: z.string().nullable(),
     preview: z.string(),
     ephemeral: z.boolean(),
@@ -363,6 +377,8 @@ export const appServerThreadSchema = z
     agentNickname: z.string().nullable(),
     agentRole: z.string().nullable(),
     daybreakEnabled: z.boolean().nullable(),
+    // Experimental clients can receive this field even though the public schema omits it.
+    daybreakProgramPropagationEnrolled: z.boolean().nullable().optional(),
     gitInfo: z
       .object({
         sha: z.string().nullable(),
@@ -548,7 +564,6 @@ const threadResumeResultSchema = z
     thread: appServerThreadSchema,
     model: z.string().min(1),
     reasoningEffort: z.string().nullable(),
-    approvalsReviewer: approvalsReviewerSchema,
     approvalPolicy: z.union([
       z.literal("untrusted"),
       z.literal("on-request"),

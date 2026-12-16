@@ -38,12 +38,29 @@ export function deleteRemoteFile(hostId: number, path: string) {
   });
 }
 
+export function deleteRemoteDirectory(hostId: number, rootPath: string, path: string) {
+  return gatewayApi<{ deleted: true }>("/api/remote/directories", {
+    method: "DELETE",
+    query: { hostId, rootPath, path },
+  });
+}
+
 export async function downloadRemoteFile(hostId: number, path: string) {
   const response = await fetchRemoteFile(hostId, path, null);
   if (response.changed === false) {
     throw new Error("Remote file download returned no content");
   }
   return response.blob;
+}
+
+export async function downloadRemoteFolder(hostId: number, rootPath: string, path: string) {
+  const query = new URLSearchParams({ hostId: String(hostId), rootPath, path });
+  const response = await fetch(`/api/remote/folder-zip?${query}`, {
+    headers: authorizationHeaders(),
+    cache: "no-store",
+  });
+  if (!response.ok) throw new Error(await responseErrorMessage(response));
+  return response.blob();
 }
 
 export async function fetchRemoteFile(

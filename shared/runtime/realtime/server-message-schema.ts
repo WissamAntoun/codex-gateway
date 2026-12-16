@@ -1,8 +1,13 @@
 import { z } from "zod";
-import { approvalsReviewerSchema } from "../../approvals";
+import { modelProviderResultSchema } from "../../model-providers/protocol";
+import { threadEnvironmentSchema } from "../../environments";
+import { appServerThreadSchema, threadItemsListResponseSchema } from "../app-server";
 import { hostUpgradeProgressSchema } from "../../host-upgrade";
+import { hostLifecycleMessageSchema } from "../../host-lifecycle-message";
+import { notificationTranslationSchema } from "../../notifications/messages";
 import type { RealtimeServerMessage } from "../../types";
 import { reasoningSummarySchema } from "../../reasoning-summary";
+import { approvalsReviewerSchema, sandboxPolicySchema } from "../../permissions";
 import { threadTimelineItemTypes } from "../../thread-history/types";
 import {
   gatewayThreadSchema,
@@ -106,8 +111,10 @@ const threadSettingsSchema = z
     model: nullableString,
     effort: nullableString,
     summary: reasoningSummarySchema.nullable().optional(),
+    environments: z.array(threadEnvironmentSchema).nullable().optional(),
     approvalPolicy: z.enum(["untrusted", "on-request", "never"]).nullable().optional(),
     approvalsReviewer: approvalsReviewerSchema.nullable().optional(),
+    sandboxPolicy: sandboxPolicySchema.nullable().optional(),
     collaborationMode: z
       .object({
         mode: z.enum(["default", "plan"]),
@@ -173,6 +180,7 @@ const threadOpenResultFields = {
   project: projectSchema.nullable().optional(),
   oldestTimelineCursor: z.string().nullable(),
   recentEvents: z.array(gatewayEventSchema),
+  readOnly: z.boolean().optional(),
 };
 const terminalSessionSchema = z
   .object({
@@ -226,6 +234,7 @@ const notificationSchema = z
     key: nonEmptyString,
     title: z.string(),
     body: z.string(),
+    translation: notificationTranslationSchema.optional(),
     group: z.string().nullable().optional(),
     target: notificationTargetSchema,
   })
@@ -409,6 +418,37 @@ export const realtimeServerMessageSchema: z.ZodType<RealtimeServerMessage> = z.d
   [
     z
       .object({
+        type: z.literal("modelProvider.result"),
+        ...requestIdField,
+        hostId: positiveId,
+        result: modelProviderResultSchema,
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal("thread.section.changed"),
+        ...threadScopeFields,
+        sectionId: z.string().nullable(),
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal("thread.forked"),
+        ...requestIdField,
+        hostId: positiveId,
+        thread: appServerThreadSchema,
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal("thread.items.page"),
+        ...requestIdField,
+        ...threadScopeFields,
+        ...threadItemsListResponseSchema.shape,
+      })
+      .strict(),
+    z
+      .object({
         type: z.literal("notification.webPush.configured"),
         ...requestIdField,
         publicKey: nonEmptyString,
@@ -451,6 +491,7 @@ export const realtimeServerMessageSchema: z.ZodType<RealtimeServerMessage> = z.d
             message: z.string(),
             createdAt: z.string().optional(),
             upgradeProgress: hostUpgradeProgressSchema.nullable().optional(),
+            messageTranslation: hostLifecycleMessageSchema.optional(),
           })
           .strict(),
       })
@@ -658,6 +699,13 @@ export const realtimeServerMessageSchema: z.ZodType<RealtimeServerMessage> = z.d
         ...requestIdField,
         ...threadScopeFields,
         turnId: z.string().optional(),
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal("thread.compact.accepted"),
+        ...requestIdField,
+        ...threadScopeFields,
       })
       .strict(),
     z

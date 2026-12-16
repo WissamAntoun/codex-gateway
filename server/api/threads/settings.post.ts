@@ -13,7 +13,11 @@ export default defineGatewayEventHandler(async (event) => {
     effort: input.effort,
     summary: input.summary,
     approvalPolicy: input.approvalPolicy,
-    approvalsReviewer: input.approvalsReviewer,
+    ...(input.approvalsReviewer !== undefined
+      ? { approvalsReviewer: input.approvalsReviewer }
+      : {}),
+    sandboxPolicy: input.sandboxPolicy,
     collaborationMode: input.collaborationMode,
+    ...(input.environments !== undefined ? { environments: input.environments } : {}),
   });
 });

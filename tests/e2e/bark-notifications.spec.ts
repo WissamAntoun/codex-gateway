@@ -65,6 +65,24 @@ test("Bark sends ordinary turn notifications and only notifies when an app-serve
   expect(requests[1]?.body).toContain("推进");
   expect(requests[1]?.body).toContain("tokens");
   await expect(page.locator("[data-sonner-toast]").filter({ hasText: "目标已结束" })).toBeVisible();
+
+  // Completing a Goal updates Goal metadata; it does not stop the active Turn. Stop that Turn
+  // through the normal composer control, then verify a later ordinary Turn still notifies.
+  const sendButton = page.getByTestId("send-turn-button");
+  await expect(sendButton).toHaveAttribute("aria-label", "停止生成");
+  await sendButton.click();
+  await expect(sendButton).toHaveAttribute("aria-label", "已中断", {
+    timeout: AGENT_OUTPUT_TIMEOUT_MS,
+  });
+  expect(await bark.readRequests()).toHaveLength(2);
+
+  await sendTextTurn(page, `E2E 目标完成后的普通通知 ${Date.now()}`);
+  await expect
+    .poll(async () => (await bark.readRequests()).length, {
+      timeout: AGENT_OUTPUT_TIMEOUT_MS,
+    })
+    .toBe(3);
+  expect((await bark.readRequests())[2]?.title).toContain("回合已结束");
 });
 
 test("Bark keeps monitoring an active main turn after the last browser closes", async ({

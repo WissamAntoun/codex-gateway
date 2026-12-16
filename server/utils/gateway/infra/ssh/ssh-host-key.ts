@@ -12,6 +12,8 @@ export function sshHostKeyVerifier(fingerprint: string | null) {
   const expected = Buffer.from(fingerprint.slice("SHA256:".length), "base64");
   return (key: Buffer) => {
     const actual = createHash("sha256").update(key).digest();
-    return expected.length === actual.length && timingSafeEqual(expected, actual);
+    return expected.length === actual.length && timingSafeEqual(expected, actual)
+      ? actual.toString("hex")
+      : null;
   };
 }

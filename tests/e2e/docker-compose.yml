@@ -1,8 +1,13 @@
 x-ssh-target: &ssh-target
+  # Codex's Linux sandbox creates user/mount namespaces inside these disposable SSH hosts.
+  # Keep the application and browser containers under Docker's default security profiles.
+  security_opt:
+    - seccomp=unconfined
+    - apparmor=unconfined
   environment:
     CODEX_HOME: /home/codex/.codex
   volumes:
-    - ../..:/workspace/codex-gateway
+    - ../..:/workspace/source:ro
 
 services:
   bark-target:
@@ -16,6 +21,9 @@ services:
       - bark-requests:/requests
 
   ssh-target:
+    networks:
+      default:
+        aliases: [ssh-target-external-codex]
     build:
       context: ./docker
       target: empty-runtime
@@ -85,7 +93,9 @@ services:
       HOST: 0.0.0.0
       PORT: "3100"
       CODEX_GATEWAY_CONFIG_SECRET: e2e-config-secret
+      CODEX_GATEWAY_EXTERNAL_CODEX_HOSTS: ssh-target-external-codex
       CODEX_GATEWAY_DB_PATH: /workspace/codex-gateway/.data-e2e/codex-gateway.db
+      CODEX_GATEWAY_MAX_UPLOAD_FILE_MIB: ${CODEX_GATEWAY_MAX_UPLOAD_FILE_MIB:-25}
       NUXT_IGNORE_LOCK: "1"
       # Preview origins enter through the nginx sidecar below. This mirrors production so remote
       # /_nuxt/* assets cannot be intercepted as Gateway public assets before reaching the proxy.
@@ -137,6 +147,7 @@ services:
       CI: ${CI:-}
       E2E_CONTAINERIZED: "1"
       E2E_DATABASE_PREPARED: "1"
+      CODEX_GATEWAY_MAX_UPLOAD_FILE_MIB: ${CODEX_GATEWAY_MAX_UPLOAD_FILE_MIB:-25}
       E2E_SOURCE_DIR: /workspace/source
       E2E_CODEX_HOME: /codex-auth
       E2E_REMOTE_HOST: ssh-target

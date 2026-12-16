@@ -1,5 +1,4 @@
-import { computed } from "vue";
-import { approvalSettingsForMode } from "~~/shared/approvals";
+import { computed, ref } from "vue";
 import { storeToRefs } from "pinia";
 import { useAttachmentUpload } from "./useAttachmentUpload";
 import { useComposerDraft } from "./useComposerDraft";
@@ -18,6 +17,7 @@ import { isThreadGoalOngoing } from "@/utils/thread-goal-display";
 import { useComposerSlashMenu } from "./useComposerSlashMenu";
 
 export function useComposerController() {
+  const modelProvidersOpen = ref(false);
   const gateway = useGatewayCatalogStore();
   const bootstrap = useGatewayBootstrapStore();
   const composer = useGatewayComposerStore();
@@ -70,9 +70,7 @@ export function useComposerController() {
       // Existing-thread settings are projected from thread/resume instead of inferred here.
       model: settings.selectedModel.value === "" ? undefined : settings.selectedModel.value,
       effort,
-      ...(settings.selectedApprovalMode.value === "custom"
-        ? {}
-        : approvalSettingsForMode(settings.selectedApprovalMode.value)),
+      ...settings.newThreadPermissions.value,
       // Provider is a thread-creation choice. Existing threads already have a provider-bound
       // session, so turn.start must not imply that the protocol can be switched in place.
       ...(selectedThreadId.value === null ? { provider: settings.selectedProvider.value } : {}),
@@ -116,6 +114,9 @@ export function useComposerController() {
     return t("app.send");
   });
   const slashActions = useComposerSlashActions({
+    openModelProviders: () => {
+      modelProvidersOpen.value = true;
+    },
     text: turnText,
     selectedThreadId,
     startNewThread: submit.startNewThread,
@@ -173,6 +174,7 @@ export function useComposerController() {
   }
 
   return {
+    modelProvidersOpen,
     activePlanSummary,
     attachedFiles,
     fileReferences,
